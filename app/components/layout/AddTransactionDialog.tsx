@@ -396,9 +396,9 @@ function AddTransactionDialog() {
                 </p>
               ) : null}
             </div>
-            <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
+            <div className='flex min-w-0 flex-1 flex-col gap-1'>
               <span className='text-sm font-semibold text-gray-500'>
-                결제 일자
+                {isIncome ? '입금 일자' : '결제 일자'}
               </span>
               <Input
                 type='date'
