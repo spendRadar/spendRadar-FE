@@ -6,7 +6,7 @@ type SummaryCardKind = 'income' | 'expense' | 'balance' | 'forecast';
 
 interface SummaryCardProps {
   kind: SummaryCardKind;
-  amount: number;
+  amount: number | null;
   changeRate?: number;
   markContent: string;
   markIcon?: LucideIcon;
@@ -58,7 +58,7 @@ function MarkIconView({ icon: Icon }: { icon: LucideIcon }) {
 function SummaryCard({ kind, amount, markContent, markIcon, subContent }: SummaryCardProps) {
   const content = cardContent[kind];
   const Icon = content.icon;
-  const formattedAmount = formatKRW(amount);
+  const formattedAmount = amount === null ? '계산 결과 없음' : formatKRW(amount);
   return (
     <div className='bg-white rounded-2xl flex h-auto min-h-34 w-full min-w-0 flex-col justify-between p-4 shadow-sm'>
       <div className='flex items-center justify-between gap-2'>

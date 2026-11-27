@@ -21,7 +21,8 @@ export function buildMonthlyExpenseBars(
   const bars = Array.from({ length: monthCount }, (_, index) => {
     const month = index + 1;
     const actual = monthExpense(months, year, month, category);
-    const isForecastMonth = forecast?.forecastMonth === month;
+    const isForecastMonth =
+      forecast?.forecastMonth === month && forecast.forecastMonth > forecast.currentMonth;
     const predictedExpense = isForecastMonth ? forecast.predictedExpense : null;
     const forecastGap = predictedExpense === null ? 0 : Math.max(predictedExpense - actual, 0);
 

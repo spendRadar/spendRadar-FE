@@ -58,9 +58,9 @@ function DaySection({
             </span>
           </div>
           <div className='flex flex-row items-center gap-1 text-sm text-red-500'>
-            <span>지출 {formatWon(day.summary.expense)}</span>
-            <Dot className='size-2' />
-            <span>수입 {formatWon(day.summary.income)}</span>
+            {day.summary.expense !== 0 && <span>지출 {formatWon(day.summary.expense)}</span>}
+            {day.summary.expense !== 0 && day.summary.income !== 0 && <Dot className='size-2' />}
+            {day.summary.income !== 0 && <span>수입 {formatWon(day.summary.income)}</span>}
           </div>
         </div>
         <div className='h-px w-full bg-border' />

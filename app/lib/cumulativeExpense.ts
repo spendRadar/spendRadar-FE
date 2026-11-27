@@ -4,7 +4,12 @@ import {
   type TransactionMonth,
 } from '~/types/transaction';
 
-export const confirmedExpenseThroughMonth = 10;
+export const confirmedExpenseThroughMonth =
+  Number(
+    new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'numeric' }).format(
+      new Date(),
+    ),
+  ) - 1;
 
 export interface CumulativeExpenseComparison {
   throughMonth: number;
@@ -71,7 +76,15 @@ export function compareCumulativeExpense(
   months: readonly TransactionMonth[],
   year: number,
   category: DashboardCategory,
-  throughMonth = confirmedExpenseThroughMonth,
+  throughMonth = year ===
+  Number(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric',
+    }).format(new Date()),
+  )
+    ? confirmedExpenseThroughMonth
+    : 12,
 ): CumulativeExpenseComparison {
   const currentTotal = cumulativeExpense(months, year, throughMonth, category);
   const hasPreviousYear = months.some(

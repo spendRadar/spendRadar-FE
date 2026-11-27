@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import YearToolBar from '~/components/layout/yearToolBar';
 import CategoryForecastCard from '~/components/ui/categoryForecastCard';
 import CumulativeExpenseCard from '~/components/ui/cumulativeExpenseCard';
@@ -6,15 +6,12 @@ import MonthlyExpenseChart from '~/components/ui/monthlyExpenseChart';
 import NextMonthForecastCard from '~/components/ui/nextMonthForecastCard';
 import { Button } from '~/components/ui/button';
 import { Separator } from '~/components/ui/separator';
-import { compareCumulativeExpense, confirmedExpenseThroughMonth } from '~/lib/cumulativeExpense';
+import { compareCumulativeExpense } from '~/lib/cumulativeExpense';
 import { buildMonthlyExpenseBars } from '~/lib/monthlyExpenseChart';
 import { resolveNextMonthForecast } from '~/lib/nextMonthForecast';
-import { mockTransactionMonths } from '~/mocks/transactions';
-import {
-  dashboardCategories,
-  transactionCategories,
-  type DashboardCategory,
-} from '~/types/transaction';
+import { api, seoulToday, type ForecastMonth } from '~/lib/api';
+import { useLedgerMonths, useCategoryOptions } from '~/lib/useLedgerData';
+import { dashboardCategories, type DashboardCategory } from '~/types/transaction';
 import type { MetaFunction } from 'react-router';
 
 export const meta: MetaFunction = () => {
@@ -25,45 +22,62 @@ export const meta: MetaFunction = () => {
 };
 
 function Dashboard() {
-  const [selectedYear, setSelectedYear] = useState(2025);
+  const [selectedYear, setSelectedYear] = useState(Number(seoulToday().slice(0, 4)));
+  const { months, version, error } = useLedgerMonths();
+  const transactionCategories = useCategoryOptions();
+  const [forecastError, setForecastError] = useState('');
+  const [forecasts, setForecasts] = useState<ForecastMonth[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const data = await api<{ forecasts: ForecastMonth[] }>('/forecasts', {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setForecasts(data.forecasts);
+        setForecastError('');
+        if (data.forecasts.some((item) => item.status === 'PENDING'))
+          timer = setTimeout(load, 4000);
+      } catch (error) {
+        if (!controller.signal.aborted) setForecastError(error instanceof Error ? error.message : '예측을 불러오지 못했어요.');
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [version]);
   const [selectedCategory, setSelectedCategory] = useState<DashboardCategory>(
     dashboardCategories[0].value,
   );
 
   const comparison = useMemo(
-    () => compareCumulativeExpense(mockTransactionMonths, selectedYear, selectedCategory),
-    [selectedYear, selectedCategory],
+    () => compareCumulativeExpense(months, selectedYear, selectedCategory),
+    [months, selectedYear, selectedCategory, forecasts],
   );
   const nextMonthForecast = useMemo(
-    () => resolveNextMonthForecast(mockTransactionMonths, selectedYear, selectedCategory),
-    [selectedYear, selectedCategory],
+    () => resolveNextMonthForecast(months, selectedYear, selectedCategory, forecasts),
+    [months, selectedYear, selectedCategory, forecasts],
   );
   const categoryForecasts = useMemo(
     () =>
       transactionCategories.flatMap((category) => {
-        if (category.value === 'income') {
+        if (category.value === 'income' || category.value === 'other') {
           return [];
         }
 
-        const forecast = resolveNextMonthForecast(
-          mockTransactionMonths,
-          selectedYear,
-          category.value,
-        );
+        const forecast = resolveNextMonthForecast(months, selectedYear, category.value, forecasts);
 
         return forecast ? [{ category, forecast }] : [];
       }),
-    [selectedYear],
+    [months, transactionCategories, selectedYear, forecasts],
   );
   const monthlyBars = useMemo(
-    () =>
-      buildMonthlyExpenseBars(
-        mockTransactionMonths,
-        selectedYear,
-        selectedCategory,
-        nextMonthForecast,
-      ),
-    [selectedYear, selectedCategory, nextMonthForecast],
+    () => buildMonthlyExpenseBars(months, selectedYear, selectedCategory, nextMonthForecast),
+    [months, selectedYear, selectedCategory, nextMonthForecast],
   );
 
   function handleCategoryClick(category: DashboardCategory) {
@@ -72,14 +86,15 @@ function Dashboard() {
 
   return (
     <div className='mx-auto flex w-full max-w-240 flex-col gap-10 px-4 pt-24'>
+      {(error || forecastError) && <p role='alert'>{error || forecastError}</p>}
       <div className='flex flex-col gap-2'>
         <h1 className='md:text-4xl text-2xl font-bold'>
-          카테고리별 AI 시게열 예측 & 연간 지출 추이
+          카테고리별 AI 시계열 예측 & 연간 지출 추이
         </h1>
         <div className='flex items-center justify-between gap-6'>
           <p className='min-w-0 flex-1 text-xs sm:text-sm md:text-base text-secondary-foreground'>
-            시계열 파운데이션 모델(Chronos · TimesFM)을 활용해 카테고리별 소비 패턴을 분석하고, 월별
-            실제 지출과 향후 예상 지출을 예측 구간과 함께 확인할 수 있습니다.
+            시계열 파운데이션 모델(TimesFM)을 활용해 카테고리별 소비 패턴을 분석하고, 월별 실제
+            지출과 향후 예상 지출을 함께 확인할 수 있습니다.
           </p>
           <YearToolBar selectedYear={selectedYear} onYearChange={setSelectedYear} />
         </div>
@@ -106,17 +121,18 @@ function Dashboard() {
           <div className='flex items-center justify-center gap-4'>
             <div className='flex items-center justify-center gap-2'>
               <span className='block size-2 rounded-xs bg-primary' />
-              <p>실제 지출 (1~{confirmedExpenseThroughMonth}월)</p>
+              <p>실제 지출</p>
             </div>
             <div className='flex items-center justify-center gap-2'>
               <span className='block size-2 rounded-xs bg-fuchsia-600' />
-              <p>예측 지출 ({confirmedExpenseThroughMonth + 1}월)</p>
+              <p>예측 지출{nextMonthForecast ? ` (${nextMonthForecast.forecastMonth}월)` : ''}</p>
             </div>
           </div>
         </div>
         <Separator className='my-4' />
         {comparison.currentTotal > 0 ? <CumulativeExpenseCard comparison={comparison} /> : null}
         {nextMonthForecast ? <NextMonthForecastCard forecast={nextMonthForecast} /> : null}
+        {nextMonthForecast?.stale && <p className='my-3 text-sm text-secondary-foreground'>현재 예측 금액은 이전 계산 결과예요. 기록 확인을 갱신한 뒤 다시 계산할 수 있어요.</p>}
         <MonthlyExpenseChart bars={monthlyBars} />
       </div>
       {categoryForecasts.length > 0 ? (

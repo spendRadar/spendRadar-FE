@@ -14,7 +14,7 @@ function formatKRW(amount: number) {
     maximumFractionDigits: 0,
   }).format(Math.abs(amount));
 
-  return `${amount < 0 ? '-' : ''}${formatted}원`;
+  return `${amount < 0 ? '-' : '+'}${formatted}원`;
 }
 
 function TransactionIcon({ icon: Icon }: { icon: LucideIcon }) {
@@ -35,7 +35,8 @@ function TransactionItem({ name, category, account, amount, icon, onClick }: Tra
         <div className='flex flex-col gap-1'>
           <span className='text-base font-bold'>{name}</span>
           <span className='text-xs text-gray-500'>
-            {category} | {account}
+            {category}
+            {account ? ` | ${account}` : ''}
           </span>
         </div>
       </div>

@@ -1,12 +1,4 @@
-import {
-  Banknote,
-  Car,
-  Clapperboard,
-  Hamburger,
-  House,
-  ShoppingBag,
-  SquarePen,
-} from 'lucide-react';
+import { CircleHelp, SquarePen } from 'lucide-react';
 import { useState, type ChangeEvent, type SubmitEvent } from 'react';
 import toast from 'react-hot-toast';
 import { flattenError, type ZodError } from 'zod';
@@ -20,6 +12,8 @@ import {
 } from '~/components/ui/dialog';
 import { Input } from '~/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '~/components/ui/select';
+import { api, transactionRequest, transactionsChanged } from '~/lib/api';
+import { useCategoryOptions } from '~/lib/useLedgerData';
 import { cn } from '~/lib/utils';
 import { addTransactionSchema, type AddTransactionSchema } from '~/schema/add-transaction';
 import {
@@ -27,22 +21,12 @@ import {
   transactionCategoryValues,
   type Transaction,
   type TransactionCategory,
-  type TransactionCategoryOption,
   type TransactionKind,
 } from '~/types/transaction';
 
 const transactionKinds: { value: TransactionKind; label: string }[] = [
   { value: 'expense', label: '지출 (Expense)' },
   { value: 'income', label: '수입 (Income)' },
-];
-
-const transactionCategories: TransactionCategoryOption[] = [
-  { value: 'food', label: '식비 / 카페', icon: Hamburger },
-  { value: 'housing', label: '주거 / 통신', icon: House },
-  { value: 'shopping', label: '쇼핑 / 패션', icon: ShoppingBag },
-  { value: 'transport', label: '교통 / 차량', icon: Car },
-  { value: 'leisure', label: '문화 / 여가', icon: Clapperboard },
-  { value: 'income', label: '급여 / 부수입', icon: Banknote },
 ];
 
 interface ModifyTransactionDialogProps {
@@ -71,7 +55,7 @@ function isTransactionCategory(value: string | null): value is TransactionCatego
 }
 
 function toTransactionCategory(label: string) {
-  return transactionCategoryByLabel[label] ?? transactionCategories[0].value;
+  return isTransactionCategory(label) ? label : (transactionCategoryByLabel[label] ?? 'food');
 }
 
 function parseLocalDate(value: string) {
@@ -139,12 +123,21 @@ function ModifyTransactionForm({
   date: string;
   onClose: () => void;
 }) {
+  const options = useCategoryOptions();
+  const transactionCategories =
+    transaction.categoryId === 'OTHER'
+      ? [...options, { value: 'other' as const, label: '기타', icon: CircleHelp }]
+      : options;
+  const [isSaving, setIsSaving] = useState(false);
   const [transactionKind, setTransactionKind] = useState<TransactionKind>(
     transactionKindFromAmount(transaction.amount),
   );
+  const isIncome = transactionKind === 'income';
   const [amount, setAmount] = useState(String(Math.abs(transaction.amount)));
   const [merchantName, setMerchantName] = useState(transaction.name);
-  const [category, setCategory] = useState(toTransactionCategory(transaction.category));
+  const [category, setCategory] = useState(
+    toTransactionCategory(transaction.categoryId?.toLowerCase() ?? transaction.category),
+  );
   const [paymentMethod, setPaymentMethod] = useState(transaction.account);
   const [transactionDate, setTransactionDate] = useState(date);
   const [fieldErrors, setFieldErrors] = useState<ModifyTransactionFieldErrors>({});
@@ -204,15 +197,16 @@ function ModifyTransactionForm({
     clearFieldError('date');
   }
 
-  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSaving) return;
 
     const result = addTransactionSchema.safeParse({
       transactionKind,
       amount: Number(amount || 0),
       merchantName,
-      category,
-      paymentMethod,
+      category: isIncome ? 'income' : category,
+      paymentMethod: isIncome ? '' : paymentMethod,
       date: parseLocalDate(transactionDate),
     });
 
@@ -221,18 +215,40 @@ function ModifyTransactionForm({
       return;
     }
 
-    toast.success('거래 내역을 수정했습니다');
-    onClose();
+    setIsSaving(true);
+    try {
+      await api('/transactions/' + transaction.id, {
+        method: 'PATCH',
+        body: JSON.stringify(transactionRequest(result.data, transactionDate)),
+      });
+      transactionsChanged();
+      toast.success('거래 내역을 수정했습니다');
+      onClose();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '거래 수정에 실패했습니다.');
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   function handleDeleteRequest() {
     setIsDeleteConfirmOpen(true);
   }
 
-  function handleConfirmDelete() {
-    toast.success('거래 내역을 삭제했습니다');
-    setIsDeleteConfirmOpen(false);
-    onClose();
+  async function handleConfirmDelete() {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await api('/transactions/' + transaction.id, { method: 'DELETE' });
+      transactionsChanged();
+      toast.success('거래 내역을 삭제했습니다');
+      setIsDeleteConfirmOpen(false);
+      onClose();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '거래 삭제에 실패했습니다.');
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return (
@@ -241,7 +257,9 @@ function ModifyTransactionForm({
         <div className='flex flex-row items-center gap-5'>
           <SquarePen className='size-10 rounded-full bg-primary/20 p-2' />
           <div className='flex flex-col'>
-            <DialogTitle className='text-lg font-bold'>거래 내역 수정</DialogTitle>
+            <DialogTitle className='text-lg font-bold'>
+              {isIncome ? '수입 내역 수정' : '지출 내역 수정'}
+            </DialogTitle>
             <DialogDescription className='text-sm text-secondary-foreground'>
               기록된 내용을 수정하거나 제거할 수 있습니다.
             </DialogDescription>
@@ -266,7 +284,9 @@ function ModifyTransactionForm({
                   }
                   onClick={() => {
                     setTransactionKind(item.value);
-                    clearFieldError('transactionKind');
+                    if (item.value === 'income') setTransactionDate(date);
+                    if (item.value === 'expense' && category === 'income') setCategory('food');
+                    setFieldErrors({});
                   }}
                 >
                   {item.label}
@@ -280,14 +300,17 @@ function ModifyTransactionForm({
         </div>
 
         <div className='flex flex-col gap-1'>
-          <span className='text-sm font-semibold text-gray-500'>금액</span>
+          <span className='text-sm font-semibold text-gray-500'>
+            {isIncome ? '수입 금액' : '금액'}
+          </span>
           <div className='relative'>
             {amount ? (
               <span className='pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-2xl font-semibold'>
-                ₩
+                {isIncome ? '+' : '₩'}
               </span>
             ) : null}
             <Input
+              aria-label={isIncome ? '수입 금액' : '금액'}
               inputMode='numeric'
               autoComplete='off'
               value={formatAmount(amount)}
@@ -308,8 +331,12 @@ function ModifyTransactionForm({
         </div>
         <div className='flex w-full flex-row items-start gap-4'>
           <div className='flex min-w-0 flex-1 flex-col gap-1'>
-            <span className='text-sm font-semibold text-gray-500'>사용처/상호명</span>
+            <span className='text-sm font-semibold text-gray-500'>
+              {isIncome ? '수입 출처 / 메모' : '사용처/상호명'}
+            </span>
             <Input
+              aria-label={isIncome ? '수입 출처 / 메모' : '사용처/상호명'}
+              placeholder={isIncome ? '예: 11월 급여, 아르바이트, 용돈' : '예: 식당 이름'}
               value={merchantName}
               onChange={handleMerchantNameChange}
               aria-invalid={Boolean(fieldErrors.merchantName)}
@@ -324,7 +351,7 @@ function ModifyTransactionForm({
               </p>
             ) : null}
           </div>
-          <div className='flex min-w-0 flex-1 flex-col gap-1'>
+          <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
             <span className='text-sm font-semibold text-gray-500'>카테고리</span>
             <Select value={category} onValueChange={handleCategoryChange}>
               <SelectTrigger
@@ -345,20 +372,22 @@ function ModifyTransactionForm({
                 side='bottom'
                 className='p-1'
               >
-                {transactionCategories.map((item) => {
-                  const CategoryIcon = item.icon;
+                {transactionCategories
+                  .filter((item) => item.value !== 'income')
+                  .map((item) => {
+                    const CategoryIcon = item.icon;
 
-                  return (
-                    <SelectItem
-                      key={item.value}
-                      value={item.value}
-                      className='py-2 pr-2 data-highlighted:bg-primary/10 [&>span:last-child]:hidden'
-                    >
-                      <CategoryIcon className='size-4' />
-                      {item.label}
-                    </SelectItem>
-                  );
-                })}
+                    return (
+                      <SelectItem
+                        key={item.value}
+                        value={item.value}
+                        className='py-2 pr-2 data-highlighted:bg-primary/10 [&>span:last-child]:hidden'
+                      >
+                        <CategoryIcon className='size-4' />
+                        {item.label}
+                      </SelectItem>
+                    );
+                  })}
               </SelectContent>
             </Select>
             {fieldErrors.category ? (
@@ -369,7 +398,7 @@ function ModifyTransactionForm({
           </div>
         </div>
         <div className='flex w-full flex-row items-start gap-4'>
-          <div className='flex min-w-0 flex-1 flex-col gap-1'>
+          <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
             <span className='text-sm font-semibold text-gray-500'>결제 수단</span>
             <Input
               value={paymentMethod}
@@ -386,8 +415,10 @@ function ModifyTransactionForm({
               </p>
             ) : null}
           </div>
-          <div className='flex min-w-0 flex-1 flex-col gap-1'>
-            <span className='text-sm font-semibold text-gray-500'>결제 일자</span>
+          <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
+            <span className='text-sm font-semibold text-gray-500'>
+              결제 일자
+            </span>
             <Input
               type='date'
               value={transactionDate}
@@ -421,7 +452,12 @@ function ModifyTransactionForm({
             >
               취소
             </Button>
-            <Button type='submit' variant='default' className='h-12 w-42 rounded-2xl'>
+            <Button
+              disabled={isSaving}
+              type='submit'
+              variant='default'
+              className='h-12 w-42 rounded-2xl'
+            >
               수정하기
             </Button>
           </div>
@@ -448,6 +484,7 @@ function ModifyTransactionForm({
               type='button'
               variant='destructive'
               className='h-12 w-24 rounded-2xl px-4'
+              disabled={isSaving}
               onClick={handleConfirmDelete}
             >
               제거하기

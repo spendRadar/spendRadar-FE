@@ -42,7 +42,7 @@ function NextMonthForecastCard({ forecast }: NextMonthForecastCardProps) {
           <span>{forecastMonth}월 지출 예측</span>
           <div className='flex items-center gap-1 rounded-full bg-fuchsia-600/10 px-2 py-0.5 '>
             <SparklesIcon className='size-4 text-fuchsia-700' />
-            <span className='text-xs font-medium text-fuchsia-700'>Chronos-2</span>
+            <span className='text-xs font-medium text-fuchsia-700'>TimesFM</span>
           </div>
         </div>
       </div>

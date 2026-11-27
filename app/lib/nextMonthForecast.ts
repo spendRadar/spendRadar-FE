@@ -1,8 +1,9 @@
 import { monthExpense } from '~/lib/cumulativeExpense';
-import { mockMonthForecasts } from '~/mocks/forecast';
+import type { ForecastMonth } from '~/lib/api';
 import type { DashboardCategory, TransactionMonth } from '~/types/transaction';
 
 export interface NextMonthForecastView {
+  stale: boolean;
   currentMonth: number;
   forecastMonth: number;
   currentExpense: number;
@@ -27,39 +28,44 @@ function seoulDate(date = new Date()) {
   };
 }
 
-function forecastKey(year: number, month: number, category: DashboardCategory) {
-  return `${year}-${month}-${category}`;
-}
-
 export function resolveNextMonthForecast(
   months: readonly TransactionMonth[],
   selectedYear: number,
   category: DashboardCategory,
+  forecasts: readonly ForecastMonth[],
   now = seoulDate(),
 ): NextMonthForecastView | null {
-  if (selectedYear !== now.year || now.month >= 12) {
+  if (selectedYear !== now.year) {
     return null;
   }
 
-  const forecastMonth = now.month + 1;
-  const forecast = mockMonthForecasts[forecastKey(selectedYear, forecastMonth, category)];
-
-  if (!forecast || forecast.predictedExpense <= 0) {
+  const nextDate = new Date(Date.UTC(now.year, now.month, 1));
+  const forecastYear = nextDate.getUTCFullYear();
+  const forecastMonth = nextDate.getUTCMonth() + 1;
+  const forecast = forecasts.find(
+    (item) => item.month === `${forecastYear}-${String(forecastMonth).padStart(2, '0')}`,
+  );
+  if (
+    !forecast ||
+    forecast.estimatedTotal === null
+  )
     return null;
-  }
-
+  const predictedExpense =
+    category === 'all'
+      ? forecast.estimatedTotal
+      : (forecast.categories.find((item) => item.categoryId.toLowerCase() === category)
+          ?.predictedAmount ?? 0);
   const currentExpense = monthExpense(months, selectedYear, now.month, category);
   const changeRate =
-    currentExpense > 0
-      ? ((forecast.predictedExpense - currentExpense) / currentExpense) * 100
-      : null;
+    currentExpense > 0 ? ((predictedExpense - currentExpense) / currentExpense) * 100 : null;
 
   return {
+    stale: forecast.stale || forecast.status !== 'READY',
     currentMonth: now.month,
     forecastMonth,
     currentExpense,
-    predictedExpense: forecast.predictedExpense,
-    confidenceInterval: forecast.confidenceInterval ?? null,
+    predictedExpense,
+    confidenceInterval: null,
     changeRate,
   };
 }

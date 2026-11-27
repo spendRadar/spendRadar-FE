@@ -4,7 +4,6 @@ import toast from 'react-hot-toast';
 import { flattenError, type ZodError } from 'zod';
 import { addTransactionSchema, type AddTransactionSchema } from '~/schema/add-transaction';
 import {
-  transactionCategories,
   transactionCategoryValues,
   type TransactionCategory,
   type TransactionKind,
@@ -20,6 +19,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '~/components/ui/dialog';
+import { api, transactionRequest, transactionsChanged, seoulToday } from '~/lib/api';
+import { useCategoryOptions } from '~/lib/useLedgerData';
 import { cn } from '~/lib/utils';
 
 function digitsOnly(value: string) {
@@ -98,13 +99,16 @@ function caretIndexForDigitCount(formatted: string, digitCount: number) {
 }
 
 function AddTransactionDialog() {
+  const transactionCategories = useCategoryOptions();
+  const [isSaving, setIsSaving] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [transactionKind, setTransactionKind] = useState<TransactionKind>('expense');
+  const isIncome = transactionKind === 'income';
   const [amount, setAmount] = useState('');
   const [merchantName, setMerchantName] = useState('');
   const [category, setCategory] = useState(transactionCategories[0].value);
   const [paymentMethod, setPaymentMethod] = useState('');
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(seoulToday());
   const [fieldErrors, setFieldErrors] = useState<AddTransactionFieldErrors>({});
   const selectedCategory =
     transactionCategories.find((item) => item.value === category) ?? transactionCategories[0];
@@ -116,12 +120,13 @@ function AddTransactionDialog() {
     setMerchantName('');
     setCategory(transactionCategories[0].value);
     setPaymentMethod('');
-    setDate('');
+    setDate(seoulToday());
     setFieldErrors({});
   }
 
   function handleOpenChange(open: boolean) {
     setIsOpen(open);
+    if (open) setDate(seoulToday());
 
     if (!open) {
       resetForm();
@@ -179,15 +184,16 @@ function AddTransactionDialog() {
     clearFieldError('date');
   }
 
-  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSaving) return;
 
     const result = addTransactionSchema.safeParse({
       transactionKind,
       amount: Number(amount || 0),
       merchantName,
-      category,
-      paymentMethod,
+      category: isIncome ? 'income' : category,
+      paymentMethod: isIncome ? '' : paymentMethod,
       date: parseLocalDate(date),
     });
 
@@ -196,9 +202,22 @@ function AddTransactionDialog() {
       return;
     }
 
-    toast.success('거래 내역을 기록했습니다');
-    resetForm();
-    setIsOpen(false);
+    setIsSaving(true);
+    try {
+      await api('/transactions', {
+        method: 'POST',
+        body: JSON.stringify(transactionRequest(result.data, date)),
+      });
+      transactionsChanged();
+      toast.success('거래 내역을 기록했습니다');
+      resetForm();
+      setDate(seoulToday());
+      setIsOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '거래 저장에 실패했습니다.');
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return (
@@ -219,9 +238,13 @@ function AddTransactionDialog() {
           <div className='flex flex-row items-center gap-5'>
             <CreditCardPlus className='size-10 bg-primary/20 rounded-full p-2' />
             <div className='flex flex-col'>
-              <DialogTitle className='text-lg font-bold'>소비 / 수입 내역 입력</DialogTitle>
+              <DialogTitle className='text-lg font-bold'>
+                {isIncome ? '수입 내역 입력' : '지출 내역 입력'}
+              </DialogTitle>
               <DialogDescription className='text-sm text-secondary-foreground'>
-                카드 명세서에 맞게 입력하면 ai 카테고리 분류가 적용됩니다.
+                {isIncome
+                  ? '어디서 들어온 돈인지와 금액만 입력해주세요.'
+                  : '사용처와 금액을 입력하고 지출 카테고리를 선택해주세요.'}
               </DialogDescription>
             </div>
           </div>
@@ -244,7 +267,9 @@ function AddTransactionDialog() {
                     }
                     onClick={() => {
                       setTransactionKind(item.value);
-                      clearFieldError('transactionKind');
+                      if (item.value === 'income') setDate(seoulToday());
+                      if (item.value === 'expense' && category === 'income') setCategory('food');
+                      setFieldErrors({});
                     }}
                   >
                     {item.label}
@@ -258,14 +283,17 @@ function AddTransactionDialog() {
           </div>
 
           <div className='flex flex-col gap-1'>
-            <span className='text-sm font-semibold text-gray-500'>금액</span>
+            <span className='text-sm font-semibold text-gray-500'>
+              {isIncome ? '수입 금액' : '금액'}
+            </span>
             <div className='relative'>
               {amount ? (
                 <span className='pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-2xl font-semibold'>
-                  ₩
+                  {isIncome ? '+' : '₩'}
                 </span>
               ) : null}
               <Input
+                aria-label={isIncome ? '수입 금액' : '금액'}
                 inputMode='numeric'
                 autoComplete='off'
                 value={formatAmount(amount)}
@@ -286,8 +314,12 @@ function AddTransactionDialog() {
           </div>
           <div className='flex w-full flex-row items-start gap-4'>
             <div className='flex min-w-0 flex-1 flex-col gap-1'>
-              <span className='text-sm font-semibold text-gray-500'>사용처/상호명</span>
+              <span className='text-sm font-semibold text-gray-500'>
+                {isIncome ? '수입 출처 / 메모' : '사용처/상호명'}
+              </span>
               <Input
+                aria-label={isIncome ? '수입 출처 / 메모' : '사용처/상호명'}
+                placeholder={isIncome ? '예: 11월 급여, 아르바이트, 용돈' : '예: 식당 이름'}
                 value={merchantName}
                 onChange={handleMerchantNameChange}
                 aria-invalid={Boolean(fieldErrors.merchantName)}
@@ -302,7 +334,7 @@ function AddTransactionDialog() {
                 </p>
               ) : null}
             </div>
-            <div className='flex min-w-0 flex-1 flex-col gap-1'>
+            <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
               <span className='text-sm font-semibold text-gray-500'>카테고리</span>
               <Select value={category} onValueChange={handleCategoryChange}>
                 <SelectTrigger
@@ -321,20 +353,22 @@ function AddTransactionDialog() {
                   side='bottom'
                   className='p-1'
                 >
-                  {transactionCategories.map((item) => {
-                    const CategoryIcon = item.icon;
+                  {transactionCategories
+                    .filter((item) => item.value !== 'income')
+                    .map((item) => {
+                      const CategoryIcon = item.icon;
 
-                    return (
-                      <SelectItem
-                        key={item.value}
-                        value={item.value}
-                        className='py-2 pr-2 data-highlighted:bg-primary/10 [&>span:last-child]:hidden'
-                      >
-                        <CategoryIcon className='size-4' />
-                        {item.label}
-                      </SelectItem>
-                    );
-                  })}
+                      return (
+                        <SelectItem
+                          key={item.value}
+                          value={item.value}
+                          className='py-2 pr-2 data-highlighted:bg-primary/10 [&>span:last-child]:hidden'
+                        >
+                          <CategoryIcon className='size-4' />
+                          {item.label}
+                        </SelectItem>
+                      );
+                    })}
                 </SelectContent>
               </Select>
               {fieldErrors.category ? (
@@ -345,7 +379,7 @@ function AddTransactionDialog() {
             </div>
           </div>
           <div className='flex w-full flex-row items-start gap-4'>
-            <div className='flex min-w-0 flex-1 flex-col gap-1'>
+            <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
               <span className='text-sm font-semibold text-gray-500'>결제 수단</span>
               <Input
                 value={paymentMethod}
@@ -362,8 +396,10 @@ function AddTransactionDialog() {
                 </p>
               ) : null}
             </div>
-            <div className='flex min-w-0 flex-1 flex-col gap-1'>
-              <span className='text-sm font-semibold text-gray-500'>결제 일자</span>
+            <div className={isIncome ? 'hidden' : 'flex min-w-0 flex-1 flex-col gap-1'}>
+              <span className='text-sm font-semibold text-gray-500'>
+                결제 일자
+              </span>
               <Input
                 type='date'
                 value={date}
@@ -388,7 +424,12 @@ function AddTransactionDialog() {
             >
               취소
             </Button>
-            <Button type='submit' variant='default' className='h-12 w-42 rounded-2xl'>
+            <Button
+              disabled={isSaving}
+              type='submit'
+              variant='default'
+              className='h-12 w-42 rounded-2xl'
+            >
               가계부에 기록하기
             </Button>
           </div>

@@ -5,6 +5,7 @@ import svgr from 'vite-plugin-svgr';
 
 export default defineConfig({
   plugins: [tailwindcss(), svgr(), reactRouter()],
+  server: { proxy: { '/api': 'http://127.0.0.1:18080' } },
   resolve: {
     tsconfigPaths: true,
   },

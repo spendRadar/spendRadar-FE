@@ -1,10 +1,11 @@
 import { ArrowUp, CircleAlert } from 'lucide-react';
 import SummaryCard from '~/components/ui/summaryCard';
 import TransactionsCard from '~/components/ui/transactionsCard';
-import { mockTransactionMonths } from '~/mocks/transactions';
+import { api, seoulToday, type Dashboard } from '~/lib/api';
+import { useLedgerMonths } from '~/lib/useLedgerData';
 import TransactionToolBar from '~/components/layout/transactionToolBar';
 import type { TransactionMonth } from '~/types/transaction';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { MetaFunction } from 'react-router';
 
 export const meta: MetaFunction = () => {
@@ -19,9 +20,39 @@ function monthAmount(month: TransactionMonth, kind: 'income' | 'expense') {
 }
 
 export default function Home() {
-  const [selectedYear, setSelectedYear] = useState(2025);
-  const [selectedMonth, setSelectedMonth] = useState(3);
-  const currentMonth = mockTransactionMonths.find(
+  const [selectedYear, setSelectedYear] = useState(Number(seoulToday().slice(0, 4)));
+  const [selectedMonth, setSelectedMonth] = useState(Number(seoulToday().slice(5, 7)));
+  const { months, error, version } = useLedgerMonths();
+  const [summaryResult, setSummary] = useState<Dashboard | null>(null);
+  const [summaryError, setSummaryError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function load() {
+      api<Dashboard>(`/dashboard?month=${selectedYear}-${String(selectedMonth).padStart(2, '0')}`, {
+        signal: controller.signal,
+      })
+        .then((data) => {
+          if (controller.signal.aborted) return;
+          setSummary(data);
+          setSummaryError('');
+          if (data.forecast.status === 'PENDING') timer = setTimeout(load, 4000);
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted) setSummaryError(error.message);
+        });
+    }
+    load();
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [selectedYear, selectedMonth, version]);
+  const summary =
+    summaryResult?.month === `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`
+      ? summaryResult
+      : null;
+  const currentMonth = months.find(
     (item) => item.year === selectedYear && item.month === selectedMonth,
   ) ?? {
     year: selectedYear,
@@ -36,6 +67,7 @@ export default function Home() {
 
   return (
     <div className='mx-auto flex w-full max-w-240 flex-col gap-5 px-4 pt-24'>
+      {error || summaryError ? <p role='alert'>{error || summaryError}</p> : null}
       <TransactionToolBar
         selectedYear={selectedYear}
         selectedMonth={selectedMonth}
@@ -45,28 +77,31 @@ export default function Home() {
         <SummaryCard
           kind='income'
           amount={monthAmount(currentMonth, 'income')}
-          markContent='8.4%'
+          markContent='월 수입'
           markIcon={ArrowUp}
-          subContent='전월 대비'
+          subContent='저장된 거래 기준'
         />
         <SummaryCard
           kind='expense'
           amount={monthAmount(currentMonth, 'expense')}
-          markContent='4.1%'
+          markContent='월 지출'
           markIcon={CircleAlert}
-          subContent='예산의 82%'
+          subContent='저장된 거래 기준'
         />
         <SummaryCard
           kind='balance'
-          amount={100000}
-          markContent='저축률 46.6%'
-          subContent='안정적 흐름'
+          amount={
+            summary?.balance ??
+            monthAmount(currentMonth, 'income') - monthAmount(currentMonth, 'expense')
+          }
+          markContent='월 수입 − 지출'
+          subContent='선택한 월 기준'
         />
         <SummaryCard
           kind='forecast'
-          amount={100000}
-          markContent='AI 모멘텀 예측'
-          subContent='초과 위험 낮음'
+          amount={summary?.predictedMonthEndExpense ?? null}
+          markContent='월 예상 지출'
+          subContent={summary?.forecast.stale ? '이전 계산 결과' : 'TimesFM 예측'}
         />
       </div>
       <div className='pb-6'>

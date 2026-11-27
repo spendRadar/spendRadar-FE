@@ -1,9 +1,9 @@
 import { BotIcon } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { Button } from '~/components/ui/button';
 import { ScrollArea } from '~/components/ui/scroll-area';
 import { Textarea } from '~/components/ui/textarea';
-import { mockChatMessages } from '~/mocks/chat';
+import { api, type ChatMessage, type ChatExchange } from '~/lib/api';
 import type { MetaFunction } from 'react-router';
 
 export const meta: MetaFunction = () => {
@@ -14,10 +14,28 @@ export const meta: MetaFunction = () => {
 };
 
 function Assets() {
-  const [messages, setMessages] = useState(mockChatMessages);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{ messages: ChatMessage[] }>('/chat/messages', { signal: controller.signal })
+      .then((data) => {
+        setMessages(data.messages);
+        setLoading(false);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          setError(error.message);
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, []);
   const [draft, setDraft] = useState('');
   const threadRef = useRef<HTMLDivElement>(null);
-  const canSend = draft.trim().length > 0;
+  const canSend = draft.trim().length > 0 && draft.length <= 2000 && !sending && !loading;
 
   function scrollThreadToEnd() {
     requestAnimationFrame(() => {
@@ -29,16 +47,37 @@ function Assets() {
     });
   }
 
-  function sendMessage() {
+  useEffect(() => {
+    scrollThreadToEnd();
+  }, [messages]);
+  async function sendMessage() {
     const content = draft.trim();
 
-    if (!content) {
+    if (!canSend) {
       return;
     }
 
-    setMessages((current) => [...current, { id: crypto.randomUUID(), role: 'user', content }]);
-    setDraft('');
-    scrollThreadToEnd();
+    setSending(true);
+    setError('');
+    try {
+      const exchange = await api<ChatExchange>('/chat/messages', {
+        method: 'POST',
+        body: JSON.stringify({ content }),
+      });
+      setMessages((current) => [...current, exchange.userMessage, exchange.assistantMessage]);
+      setDraft('');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '메시지 전송에 실패했습니다.');
+      // A failed model call may still have saved the user question.
+      try {
+        const history = await api<{ messages: ChatMessage[] }>('/chat/messages');
+        setMessages(history.messages);
+      } catch {
+        /* Keep the error and draft visible for manual retry. */
+      }
+    } finally {
+      setSending(false);
+    }
   }
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
@@ -74,19 +113,20 @@ function Assets() {
         </div>
         <ScrollArea ref={threadRef} className='min-h-0 flex-1'>
           <div className='flex flex-col gap-4 px-6 py-5'>
+            {loading ? <p role='status'>대화를 불러오는 중입니다.</p> : null}
             {messages.map((message) =>
               message.role === 'assistant' ? (
                 <div key={message.id} className='flex items-start gap-3'>
                   <div className='flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary'>
                     <BotIcon className='size-5 text-primary' />
                   </div>
-                  <p className='max-w-[75%] rounded-2xl bg-[#eff4ff] px-4 py-3 text-sm leading-6'>
+                  <p className='whitespace-pre-wrap break-words max-w-[75%] rounded-2xl bg-[#eff4ff] px-4 py-3 text-sm leading-6'>
                     {message.content}
                   </p>
                 </div>
               ) : (
                 <div key={message.id} className='flex justify-end'>
-                  <p className='max-w-[75%] rounded-2xl bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground'>
+                  <p className='whitespace-pre-wrap break-words max-w-[75%] rounded-2xl bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground'>
                     {message.content}
                   </p>
                 </div>
@@ -94,8 +134,15 @@ function Assets() {
             )}
           </div>
         </ScrollArea>
+        {error ? (
+          <p role='alert' className='px-6 py-2 text-destructive'>
+            {error}
+          </p>
+        ) : null}
         <form className='flex items-end gap-2 border-t px-6 py-4' onSubmit={handleSubmit}>
           <Textarea
+            maxLength={2000}
+            disabled={sending || loading}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleDraftKeyDown}
@@ -104,7 +151,7 @@ function Assets() {
             className='max-h-32 min-h-12 flex-1 resize-none overflow-y-auto bg-[#eff4ff]'
           />
           <Button type='submit' disabled={!canSend} className='h-12 rounded-xl px-4'>
-            전송
+            {sending ? '답변 생성 중' : '전송'}
           </Button>
         </form>
       </div>
