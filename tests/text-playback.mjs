@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import ts from 'typescript';
+const source=await fs.readFile('app/lib/textPlayback.ts','utf8');
+const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {createTextPlayback}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const text='이번 달 식비는 약 86만 원이에요.\n주말 지출을 확인해보세요.';
+const frames=[];const ctrl=new AbortController();
+const player=createTextPlayback(t=>frames.push(t),ctrl.signal);
+player.append(text);const done=player.finish(text);
+assert.equal(frames.length,0);
+await new Promise(r=>setTimeout(r,85));
+assert(frames.length>0);assert.notEqual(frames.at(-1),text);
+await done;assert.equal(frames.at(-1),text);assert(frames.length>3);player.dispose();
+const cancelled=new AbortController();const p=createTextPlayback(()=>{},cancelled.signal);p.append(text);const ended=p.finish(text);cancelled.abort();await assert.rejects(ended,/중단/);p.dispose();
+console.log('PASS: full response rendered across '+frames.length+' frames; no immediate replacement; exact text and newlines preserved; abort stops playback');

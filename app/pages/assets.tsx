@@ -4,6 +4,8 @@ import { Button } from '~/components/ui/button';
 import { ScrollArea } from '~/components/ui/scroll-area';
 import { Textarea } from '~/components/ui/textarea';
 import { api, type ChatMessage, type ChatExchange } from '~/lib/api';
+import { createTextPlayback } from '~/lib/textPlayback';
+import { streamChat } from '~/lib/chatStream';
 import type { MetaFunction } from 'react-router';
 
 export const meta: MetaFunction = () => {
@@ -16,6 +18,10 @@ export const meta: MetaFunction = () => {
 function Assets() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [partial, setPartial] = useState('');
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -49,7 +55,7 @@ function Assets() {
 
   useEffect(() => {
     scrollThreadToEnd();
-  }, [messages]);
+  }, [messages, partial, progress]);
   async function sendMessage() {
     const content = draft.trim();
 
@@ -57,26 +63,66 @@ function Assets() {
       return;
     }
 
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
     setSending(true);
+    setPartial('');
+    setProgress('질문을 보내고 있어요.');
     setError('');
+    const optimisticId = -Date.now();
+    setMessages((current) => [
+      ...current,
+      { id: optimisticId, role: 'user', content, createdAt: new Date().toISOString() },
+    ]);
+    setDraft('');
+    let savedUser = false;
+    let completed: ChatExchange | undefined;
+    const playback = createTextPlayback(setPartial, controller.signal);
     try {
-      const exchange = await api<ChatExchange>('/chat/messages', {
-        method: 'POST',
-        body: JSON.stringify({ content }),
+      await streamChat(content, controller.signal, (event) => {
+        if (event.event === 'user') {
+          savedUser = true;
+          setMessages((current) => current.map((m) => (m.id === optimisticId ? event.data : m)));
+        } else if (event.event === 'status') setProgress(event.data.text);
+        else if (event.event === 'delta') {
+          setProgress('');
+          playback.append(event.data.text);
+        } else if (event.event === 'done') {
+          completed = event.data;
+          setProgress('');
+        }
       });
-      setMessages((current) => [...current, exchange.userMessage, exchange.assistantMessage]);
-      setDraft('');
+      if (completed) {
+        const exchange = completed as ChatExchange;
+        await playback.finish(exchange.assistantMessage.content);
+        setMessages((current) => [
+          ...current.filter((m) => m.id !== optimisticId && m.id !== exchange.userMessage.id),
+          exchange.userMessage,
+          exchange.assistantMessage,
+        ]);
+        setPartial('');
+      }
     } catch (error) {
-      setError(error instanceof Error ? error.message : '메시지 전송에 실패했습니다.');
-      // A failed model call may still have saved the user question.
+      playback.dispose();
+      if (controller.signal.aborted) return;
+      setError(error instanceof Error ? error.message : '메시지 전송에 실패했어요.');
+      // Discard incomplete text; it is never stored as a completed assistant answer.
+      setPartial('');
+      if (!savedUser) setDraft(content);
       try {
         const history = await api<{ messages: ChatMessage[] }>('/chat/messages');
-        setMessages(history.messages);
+        if (!controller.signal.aborted) setMessages(history.messages);
       } catch {
-        /* Keep the error and draft visible for manual retry. */
+        /* Keep the visible question when history is unavailable. */
       }
     } finally {
-      setSending(false);
+      playback.dispose();
+      if (active.current === controller) active.current = null;
+      if (!controller.signal.aborted) {
+        setSending(false);
+        setProgress('');
+      }
     }
   }
 
@@ -131,6 +177,28 @@ function Assets() {
                   </p>
                 </div>
               ),
+            )}
+            {sending && (
+              <div className='flex items-start gap-3' aria-busy='true'>
+                <div className='flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary'>
+                  <BotIcon className='size-5 text-primary' />
+                </div>
+                <div className='max-w-[75%] rounded-2xl bg-[#eff4ff] px-4 py-3 text-sm leading-6'>
+                  {partial ? (
+                    <p className='whitespace-pre-wrap break-words'>
+                      {partial}
+                      <span
+                        className='ml-1 inline-block h-4 w-1 animate-pulse bg-primary'
+                        aria-hidden='true'
+                      />
+                    </p>
+                  ) : (
+                    <p role='status' className='animate-pulse text-secondary-foreground'>
+                      {progress || '답변을 준비하고 있어요.'}
+                    </p>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </ScrollArea>
