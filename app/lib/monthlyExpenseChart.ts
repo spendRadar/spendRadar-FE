@@ -1,5 +1,5 @@
 import { monthExpense } from '~/lib/cumulativeExpense';
-import type { NextMonthForecastView } from '~/lib/nextMonthForecast';
+import type { CurrentMonthForecastView } from '~/lib/currentMonthForecast';
 import type { DashboardCategory, TransactionMonth } from '~/types/transaction';
 
 export interface MonthlyExpenseBar {
@@ -16,13 +16,14 @@ export function buildMonthlyExpenseBars(
   months: readonly TransactionMonth[],
   year: number,
   category: DashboardCategory,
-  forecast: NextMonthForecastView | null,
+  forecast: CurrentMonthForecastView | null,
 ): MonthlyExpenseBar[] {
   const bars = Array.from({ length: monthCount }, (_, index) => {
     const month = index + 1;
-    const actual = monthExpense(months, year, month, category);
-    const isForecastMonth =
-      forecast?.forecastMonth === month && forecast.forecastMonth > forecast.currentMonth;
+    const isForecastMonth = forecast?.forecastMonth === month;
+    const actual = isForecastMonth
+      ? forecast.currentExpense
+      : monthExpense(months, year, month, category);
     const predictedExpense = isForecastMonth ? forecast.predictedExpense : null;
     const forecastGap = predictedExpense === null ? 0 : Math.max(predictedExpense - actual, 0);
 

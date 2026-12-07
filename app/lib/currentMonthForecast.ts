@@ -2,14 +2,14 @@ import { monthExpense } from '~/lib/cumulativeExpense';
 import type { ForecastMonth } from '~/lib/api';
 import type { DashboardCategory, TransactionMonth } from '~/types/transaction';
 
-export interface NextMonthForecastView {
+export interface CurrentMonthForecastView {
   stale: boolean;
   currentMonth: number;
   forecastMonth: number;
+  actualThrough: string;
   currentExpense: number;
   predictedExpense: number;
   confidenceInterval: number | null;
-  changeRate: number | null;
 }
 
 function seoulDate(date = new Date()) {
@@ -17,6 +17,7 @@ function seoulDate(date = new Date()) {
     timeZone: 'Asia/Seoul',
     year: 'numeric',
     month: 'numeric',
+    day: 'numeric',
   }).formatToParts(date);
 
   const value = (type: Intl.DateTimeFormatPartTypes) =>
@@ -25,47 +26,52 @@ function seoulDate(date = new Date()) {
   return {
     year: value('year'),
     month: value('month'),
+    day: value('day'),
   };
 }
 
-export function resolveNextMonthForecast(
+export function resolveCurrentMonthForecast(
   months: readonly TransactionMonth[],
   selectedYear: number,
   category: DashboardCategory,
   forecasts: readonly ForecastMonth[],
   now = seoulDate(),
-): NextMonthForecastView | null {
+): CurrentMonthForecastView | null {
   if (selectedYear !== now.year) {
     return null;
   }
 
-  const nextDate = new Date(Date.UTC(now.year, now.month, 1));
-  const forecastYear = nextDate.getUTCFullYear();
-  const forecastMonth = nextDate.getUTCMonth() + 1;
+  const forecastMonth = now.month;
   const forecast = forecasts.find(
-    (item) => item.month === `${forecastYear}-${String(forecastMonth).padStart(2, '0')}`,
+    (item) => item.month === `${now.year}-${String(forecastMonth).padStart(2, '0')}`,
   );
-  if (
-    !forecast ||
-    forecast.estimatedTotal === null
-  )
-    return null;
+  if (!forecast || forecast.estimatedTotal === null) return null;
   const predictedExpense =
     category === 'all'
       ? forecast.estimatedTotal
       : (forecast.categories.find((item) => item.categoryId.toLowerCase() === category)
           ?.predictedAmount ?? 0);
-  const currentExpense = monthExpense(months, selectedYear, now.month, category);
-  const changeRate =
-    currentExpense > 0 ? ((predictedExpense - currentExpense) / currentExpense) * 100 : null;
+  // Stored monthly estimates include actuals only through the calculation's previous day.
+  // Preserve that cutoff for stale results, so today's entries are never added twice.
+  const calculated = forecast.generatedAt ? seoulDate(new Date(forecast.generatedAt)) : now;
+  const actualThrough = new Date(
+    Date.UTC(calculated.year, calculated.month - 1, calculated.day - 1),
+  )
+    .toISOString()
+    .slice(0, 10);
+  const confirmedMonths = months.map((month) => ({
+    ...month,
+    days: month.days.filter((day) => day.date <= actualThrough),
+  }));
+  const currentExpense = monthExpense(confirmedMonths, selectedYear, now.month, category);
 
   return {
     stale: forecast.stale || forecast.status !== 'READY',
     currentMonth: now.month,
     forecastMonth,
+    actualThrough,
     currentExpense,
     predictedExpense,
     confidenceInterval: null,
-    changeRate,
   };
 }

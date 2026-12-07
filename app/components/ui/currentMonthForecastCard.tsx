@@ -1,8 +1,8 @@
 import { SparklesIcon } from 'lucide-react';
-import type { NextMonthForecastView } from '~/lib/nextMonthForecast';
+import type { CurrentMonthForecastView } from '~/lib/currentMonthForecast';
 
-interface NextMonthForecastCardProps {
-  forecast: NextMonthForecastView;
+interface CurrentMonthForecastCardProps {
+  forecast: CurrentMonthForecastView;
 }
 
 function formatKrw(amount: number) {
@@ -13,24 +13,16 @@ function formatKrw(amount: number) {
   }).format(amount);
 }
 
-function formatPercent(value: number) {
-  return `${new Intl.NumberFormat('ko-KR', {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-    signDisplay: 'exceptZero',
-  }).format(value)}%`;
-}
-
-function NextMonthForecastCard({ forecast }: NextMonthForecastCardProps) {
+function CurrentMonthForecastCard({ forecast }: CurrentMonthForecastCardProps) {
   const {
     currentMonth,
     forecastMonth,
     currentExpense,
     predictedExpense,
     confidenceInterval,
-    changeRate,
+    actualThrough,
   } = forecast;
-  const increased = changeRate !== null && changeRate > 0;
+  const remainingExpense = Math.max(0, predictedExpense - currentExpense);
   const greenPercent =
     predictedExpense > 0 ? Math.min((currentExpense / predictedExpense) * 100, 100) : 0;
 
@@ -39,7 +31,7 @@ function NextMonthForecastCard({ forecast }: NextMonthForecastCardProps) {
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <div className='flex flex-wrap items-center gap-2'>
           <span className='size-2 shrink-0 rounded-full bg-blue-600' />
-          <span>{forecastMonth}월 지출 예측</span>
+          <span>{forecastMonth}월 월말 예상 지출</span>
           <div className='flex items-center gap-1 rounded-full bg-fuchsia-600/10 px-2 py-0.5 '>
             <SparklesIcon className='size-4 text-fuchsia-700' />
             <span className='text-xs font-medium text-fuchsia-700'>TimesFM</span>
@@ -50,17 +42,20 @@ function NextMonthForecastCard({ forecast }: NextMonthForecastCardProps) {
         <div className='flex flex-col gap-1'>
           <div className='flex items-center gap-2 text-sm text-secondary-foreground'>
             <span className='size-2 rounded-full bg-primary' />
-            현재 지출
+            현재까지 실제 지출
           </div>
           <p className='text-2xl font-bold text-primary tabular-nums sm:text-3xl'>
             {formatKrw(currentExpense)}
           </p>
-          <p className='text-xs text-secondary-foreground'>{currentMonth}월 실지출</p>
+          <p className='text-xs text-secondary-foreground'>
+            {currentMonth}월 실지출 · {Number(actualThrough.slice(5, 7))}월{' '}
+            {Number(actualThrough.slice(8, 10))}일까지 반영
+          </p>
         </div>
         <div className='flex flex-col gap-1'>
           <div className='flex items-center gap-2 text-sm text-secondary-foreground'>
             <span className='size-2 rounded-full bg-fuchsia-600' />
-            모델 예측치
+            월말 예상 총액
           </div>
           <p className='text-2xl font-bold text-fuchsia-700 tabular-nums sm:text-3xl'>
             {formatKrw(predictedExpense)}
@@ -70,35 +65,27 @@ function NextMonthForecastCard({ forecast }: NextMonthForecastCardProps) {
               신뢰구간 ±{formatKrw(confidenceInterval)}
             </p>
           ) : (
-            <p className='text-xs text-secondary-foreground'>{forecastMonth}월 전체 예측</p>
+            <p className='text-xs text-secondary-foreground'>실제 지출 + 남은 기간 예측</p>
           )}
         </div>
       </div>
-      {changeRate !== null ? (
-        <div className='flex flex-col gap-2'>
-          <div
-            className='flex h-2 overflow-hidden rounded-full bg-fuchsia-600'
-            role='meter'
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(greenPercent)}
-            aria-label='모델 예측치 대비 현재 집행'
-          >
-            <div className='h-full shrink-0 bg-primary' style={{ width: `${greenPercent}%` }} />
-          </div>
-          <p
-            className={
-              increased
-                ? 'text-sm font-medium text-destructive'
-                : 'text-sm font-medium text-green-900'
-            }
-          >
-            전체 예측 기반 증감률 {formatPercent(changeRate)}
-          </p>
+      <div className='flex flex-col gap-2'>
+        <div
+          className='flex h-2 overflow-hidden rounded-full bg-fuchsia-600'
+          role='meter'
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(greenPercent)}
+          aria-label='모델 예측치 대비 현재 집행'
+        >
+          <div className='h-full shrink-0 bg-primary' style={{ width: `${greenPercent}%` }} />
         </div>
-      ) : null}
+        <p className='text-sm text-secondary-foreground'>
+          남은 기간 예상 지출 {formatKrw(remainingExpense)}
+        </p>
+      </div>
     </div>
   );
 }
 
-export default NextMonthForecastCard;
+export default CurrentMonthForecastCard;

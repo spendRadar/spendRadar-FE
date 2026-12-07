@@ -3,12 +3,12 @@ import YearToolBar from '~/components/layout/yearToolBar';
 import CategoryForecastCard from '~/components/ui/categoryForecastCard';
 import CumulativeExpenseCard from '~/components/ui/cumulativeExpenseCard';
 import MonthlyExpenseChart from '~/components/ui/monthlyExpenseChart';
-import NextMonthForecastCard from '~/components/ui/nextMonthForecastCard';
+import CurrentMonthForecastCard from '~/components/ui/currentMonthForecastCard';
 import { Button } from '~/components/ui/button';
 import { Separator } from '~/components/ui/separator';
 import { compareCumulativeExpense } from '~/lib/cumulativeExpense';
 import { buildMonthlyExpenseBars } from '~/lib/monthlyExpenseChart';
-import { resolveNextMonthForecast } from '~/lib/nextMonthForecast';
+import { resolveCurrentMonthForecast } from '~/lib/currentMonthForecast';
 import { api, seoulToday, type ForecastMonth } from '~/lib/api';
 import { useLedgerMonths, useCategoryOptions } from '~/lib/useLedgerData';
 import { dashboardCategories, type DashboardCategory } from '~/types/transaction';
@@ -41,7 +41,8 @@ function Dashboard() {
         if (data.forecasts.some((item) => item.status === 'PENDING'))
           timer = setTimeout(load, 4000);
       } catch (error) {
-        if (!controller.signal.aborted) setForecastError(error instanceof Error ? error.message : '예측을 불러오지 못했어요.');
+        if (!controller.signal.aborted)
+          setForecastError(error instanceof Error ? error.message : '예측을 불러오지 못했어요.');
       }
     }
     void load();
@@ -58,8 +59,8 @@ function Dashboard() {
     () => compareCumulativeExpense(months, selectedYear, selectedCategory),
     [months, selectedYear, selectedCategory, forecasts],
   );
-  const nextMonthForecast = useMemo(
-    () => resolveNextMonthForecast(months, selectedYear, selectedCategory, forecasts),
+  const currentMonthForecast = useMemo(
+    () => resolveCurrentMonthForecast(months, selectedYear, selectedCategory, forecasts),
     [months, selectedYear, selectedCategory, forecasts],
   );
   const categoryForecasts = useMemo(
@@ -69,15 +70,20 @@ function Dashboard() {
           return [];
         }
 
-        const forecast = resolveNextMonthForecast(months, selectedYear, category.value, forecasts);
+        const forecast = resolveCurrentMonthForecast(
+          months,
+          selectedYear,
+          category.value,
+          forecasts,
+        );
 
         return forecast ? [{ category, forecast }] : [];
       }),
     [months, transactionCategories, selectedYear, forecasts],
   );
   const monthlyBars = useMemo(
-    () => buildMonthlyExpenseBars(months, selectedYear, selectedCategory, nextMonthForecast),
-    [months, selectedYear, selectedCategory, nextMonthForecast],
+    () => buildMonthlyExpenseBars(months, selectedYear, selectedCategory, currentMonthForecast),
+    [months, selectedYear, selectedCategory, currentMonthForecast],
   );
 
   function handleCategoryClick(category: DashboardCategory) {
@@ -125,14 +131,20 @@ function Dashboard() {
             </div>
             <div className='flex items-center justify-center gap-2'>
               <span className='block size-2 rounded-xs bg-fuchsia-600' />
-              <p>예측 지출{nextMonthForecast ? ` (${nextMonthForecast.forecastMonth}월)` : ''}</p>
+              <p>
+                예측 지출{currentMonthForecast ? ` (${currentMonthForecast.forecastMonth}월)` : ''}
+              </p>
             </div>
           </div>
         </div>
         <Separator className='my-4' />
         {comparison.currentTotal > 0 ? <CumulativeExpenseCard comparison={comparison} /> : null}
-        {nextMonthForecast ? <NextMonthForecastCard forecast={nextMonthForecast} /> : null}
-        {nextMonthForecast?.stale && <p className='my-3 text-sm text-secondary-foreground'>현재 예측 금액은 이전 계산 결과예요. 기록 확인을 갱신한 뒤 다시 계산할 수 있어요.</p>}
+        {currentMonthForecast ? <CurrentMonthForecastCard forecast={currentMonthForecast} /> : null}
+        {currentMonthForecast?.stale && (
+          <p className='my-3 text-sm text-secondary-foreground'>
+            현재 예측 금액은 이전 계산 결과예요. 기록 확인을 갱신한 뒤 다시 계산할 수 있어요.
+          </p>
+        )}
         <MonthlyExpenseChart bars={monthlyBars} />
       </div>
       {categoryForecasts.length > 0 ? (

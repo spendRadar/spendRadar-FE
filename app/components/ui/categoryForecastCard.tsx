@@ -1,10 +1,10 @@
 import type { LucideIcon } from 'lucide-react';
-import type { NextMonthForecastView } from '~/lib/nextMonthForecast';
+import type { CurrentMonthForecastView } from '~/lib/currentMonthForecast';
 
 interface CategoryForecastCardProps {
   label: string;
   icon: LucideIcon;
-  forecast: NextMonthForecastView;
+  forecast: CurrentMonthForecastView;
 }
 
 function formatKrw(amount: number) {
@@ -53,7 +53,7 @@ function CategoryForecastCard({ label, icon: Icon, forecast }: CategoryForecastC
         </span>
       </div>
       <div className='flex items-end justify-between gap-3'>
-        <p className='text-sm text-secondary-foreground'>{forecastMonth}월 예측 총액</p>
+        <p className='text-sm text-secondary-foreground'>{forecastMonth}월 월말 예상 총액</p>
         <p className='text-xl font-bold tabular-nums'>{formatKrw(predictedExpense)}</p>
       </div>
       <div
@@ -70,7 +70,7 @@ function CategoryForecastCard({ label, icon: Icon, forecast }: CategoryForecastC
         <p className='tabular-nums'>
           실지출 {formatKrw(currentExpense)} ({Math.round(spentPercent)}%)
         </p>
-        <p className='tabular-nums'>잔여 {formatKrw(remainder)}</p>
+        <p className='tabular-nums'>남은 예상 {formatKrw(remainder)}</p>
       </div>
     </div>
   );
